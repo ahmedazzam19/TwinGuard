@@ -14,6 +14,7 @@ class CmsTwinApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      debugShowCheckedModeBanner: false,
       title: 'CMS Digital Twin',
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.indigo),
       home: const _StartupRouter(),
