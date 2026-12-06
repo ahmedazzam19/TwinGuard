@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show Size;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -47,6 +48,10 @@ class CmsFetchResult {
   /// log it in a release build.
   final String debugInfo;
 
+  /// True when the failure looks temporary (the CMS or the phone's WebView
+  /// was slow), so trying again with a fresh session may work.
+  final bool retryable;
+
   const CmsFetchResult(
     this.status, {
     this.rows = const [],
@@ -56,6 +61,7 @@ class CmsFetchResult {
     this.landingTitle,
     this.message = '',
     this.debugInfo = '',
+    this.retryable = false,
   });
 
   bool get ok => status == CmsFetchStatus.success;
@@ -116,11 +122,9 @@ class CmsHeadlessClient {
   // so special characters in the password cannot break the script.
   static const String _fillJs = r'''
     const PW = 'input[name$="tbPassword"], input[type=password]';
-    let pw = null;
-    for (let i = 0; i < 27 && !pw; i++) {
-      pw = document.querySelector(PW);
-      if (!pw) await new Promise(r => setTimeout(r, 300));
-    }
+    // Dart waits for the form before running this script (JS timers can be
+    // paused inside an invisible WebView), so it should already be here.
+    const pw = document.querySelector(PW);
     if (!pw) return 'no-password-field';
 
     const root = pw.form || document;
@@ -192,6 +196,27 @@ class CmsHeadlessClient {
 
   static const String _stateJs =
       r'''JSON.stringify({pw: !!document.querySelector('input[type=password]'), marker: window.__cmsTwinSubmitted === true})''';
+
+  static const String _hasFormJs =
+      r'''!!document.querySelector('input[name$="tbPassword"], input[type=password]')''';
+
+  // Used only if clicking Sign In did not start a navigation: runs the same
+  // code the link's own href would run.
+  static const String _nudgeJs = r'''
+(function () {
+  try {
+    var b = document.getElementById('BodyPH_btnLogin') ||
+      document.querySelector('a.btn[href^="javascript:"]');
+    var h = b && b.getAttribute('href');
+    if (h && h.toLowerCase().indexOf('javascript:') === 0) {
+      (new Function(h.substring(11)))();
+      return 'href';
+    }
+    if (b) { b.click(); return 'click'; }
+    return 'no-button';
+  } catch (e) { return 'error: ' + e; }
+})();
+''';
 
   static const String _diagJs = r'''
 (function () {
@@ -295,20 +320,76 @@ class CmsHeadlessClient {
 })();
 ''';
 
+  /// Signs in and reads the pages. If the first try stalls (the CMS or the
+  /// phone's WebView being slow) it tries once more with a brand-new session,
+  /// so a stall does not need an app restart. A wrong password is never
+  /// retried automatically.
   Future<CmsFetchResult> fetchAttendance({
     required String enrollment,
     required String password,
     String? campus, // the <option value>, e.g. '1' for Islamabad E-8
     String role = 'None',
     CmsRole account = CmsRole.student,
+    void Function(String status)? onStatus,
   }) async {
+    late CmsFetchResult result;
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      result = await _attempt(
+        enrollment: enrollment,
+        password: password,
+        campus: campus,
+        role: role,
+        account: account,
+        onStatus: onStatus,
+        attempt: attempt,
+      );
+      if (!result.retryable || attempt == 2) return result;
+      onStatus?.call('The CMS was slow. Trying once more...');
+      await Future.delayed(const Duration(seconds: 1));
+    }
+    return result;
+  }
+
+  /// Runs a native call that must never be allowed to hang the app.
+  Future<bool> _ok(Future<dynamic> f, Duration limit) async {
+    try {
+      await f.timeout(limit);
+      return true;
+    } catch (e) {
+      debugPrint('native call failed or timed out: $e');
+      return false;
+    }
+  }
+
+  Future<CmsFetchResult> _attempt({
+    required String enrollment,
+    required String password,
+    required String? campus,
+    required String role,
+    required CmsRole account,
+    required void Function(String status)? onStatus,
+    required int attempt,
+  }) async {
+    // How long each phase may take before the attempt is abandoned.
+    const loginBudget = Duration(seconds: 30);
+    const pagesBudget = Duration(seconds: 45);
+
     final done = Completer<CmsFetchResult>();
     final trace =
         <String>[]; // every page the invisible WebView finished loading
     final notes = <String>[]; // problems with the optional pages
+    final startedAt = DateTime.now();
+    DateTime? loggedInAt;
+    DateTime? clickAt;
+    DateTime? lastLoadStartAt;
+    InAppWebViewController? controller;
     var fillInFlight = false;
     var fillAttempts = 0;
     var clicked = false;
+    var nudged = false;
+    var forced = false;
+
+    void status(String text) => onStatus?.call(text);
 
     // Executives have no attendance, timetable or results pages: for them
     // the sign-in itself is the whole job.
@@ -346,47 +427,94 @@ class CmsHeadlessClient {
     );
 
     Future<String> describe(InAppWebViewController c, WebUri u) async =>
-        'trace=${trace.join(" > ")} | ${await _describe(c, u)}';
+        'attempt=$attempt trace=${trace.join(" > ")} | ${await _describe(c, u)}';
 
-    Future<void> startStep(InAppWebViewController c, int i) async {
-      stepIndex = i;
-      await c.loadUrl(
-        urlRequest: URLRequest(url: WebUri('$cmsBaseUrl${steps[i].path}')),
+    // A login page loaded after we clicked Sign In. It only counts as a failed
+    // login if it is a NEW document (our marker is gone).
+    Future<void> judgeLoginPageAfterClick(
+      InAppWebViewController c,
+      WebUri url,
+    ) async {
+      final st = await _pageState(c);
+      if (st != null && st['marker'] == true) {
+        trace.add('(same document, ignored)');
+        return;
+      }
+      await Future.delayed(
+        const Duration(milliseconds: 800),
+      ); // let alerts render
+      finish(
+        CmsFetchResult(
+          CmsFetchStatus.badCredentials,
+          message: isExecutive
+              ? 'Sign in was not successful. Check your email and password.'
+              : 'Sign in was not successful. Check your enrollment, password and campus.',
+          debugInfo: await describe(c, url),
+        ),
       );
     }
 
-    Future<void> advance(InAppWebViewController c) async {
-      if (stepIndex + 1 < steps.length) {
-        await startStep(c, stepIndex + 1);
-        return;
+    // Waits (from Dart, not with JS timers) until the login form exists.
+    Future<bool> waitForForm(InAppWebViewController c) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      while (DateTime.now().isBefore(deadline)) {
+        if (done.isCompleted) return false;
+        try {
+          final v = await c
+              .evaluateJavascript(source: _hasFormJs)
+              .timeout(const Duration(seconds: 5));
+          if (v == true || v.toString() == 'true') return true;
+        } catch (_) {}
+        await Future.delayed(const Duration(milliseconds: 500));
       }
-      finish(successResult());
+      return false;
     }
 
     Future<void> fillAndSubmit(InAppWebViewController c, WebUri url) async {
       fillAttempts++;
       fillInFlight = true;
-      final res = await c
-          .callAsyncJavaScript(
-            functionBody: _fillJs,
-            arguments: {
-              'user': enrollment,
-              'pass': password,
-              'campus': campus ?? '',
-              'role': role,
-            },
-          )
-          .whenComplete(() => fillInFlight = false);
+      dynamic res;
+      try {
+        status('Signing in...');
+        if (!await waitForForm(c)) {
+          finish(
+            CmsFetchResult(
+              CmsFetchStatus.formNotFound,
+              retryable: true,
+              message: 'The CMS login page did not finish loading.',
+              debugInfo: 'no-password-field | ${await describe(c, url)}',
+            ),
+          );
+          return;
+        }
+        res = await c
+            .callAsyncJavaScript(
+              functionBody: _fillJs,
+              arguments: {
+                'user': enrollment,
+                'pass': password,
+                'campus': campus ?? '',
+                'role': role,
+              },
+            )
+            .timeout(const Duration(seconds: 10));
+      } catch (e) {
+        debugPrint('fill js: $e');
+      } finally {
+        fillInFlight = false;
+      }
 
-      if (res?.error == null) {
-        final v = res?.value?.toString() ?? '';
+      if (res != null && res.error == null) {
+        final v = res.value?.toString() ?? '';
         if (v == 'submitted') {
           clicked = true;
+          clickAt = DateTime.now();
           return;
         }
         finish(
           CmsFetchResult(
             CmsFetchStatus.formNotFound,
+            retryable: v.startsWith('no-password-field'),
             message:
                 'Could not fill the CMS login form (the page layout may have changed).',
             debugInfo: '$v | ${await describe(c, url)}',
@@ -395,7 +523,8 @@ class CmsHeadlessClient {
         return;
       }
 
-      // The JS context died. Either the click navigated (fine) or the page
+      // No clean answer: the page navigated while the script was running
+      // (fine, that is the click working), the call timed out, or the page
       // reloaded before the click (then fill the fresh page once more).
       debugPrint('fill js error: ${res?.error}');
       await Future.delayed(const Duration(milliseconds: 1000));
@@ -408,174 +537,297 @@ class CmsHeadlessClient {
         return;
       }
       clicked = true;
+      clickAt = DateTime.now();
+      // If the response page loaded while we were waiting, judge it now.
+      try {
+        final u = await c.getUrl().timeout(const Duration(seconds: 5));
+        if (u != null && u.path.toLowerCase().contains('login.aspx')) {
+          await judgeLoginPageAfterClick(c, u);
+        }
+      } catch (_) {}
     }
 
-    // Start clean so the server always shows the login page.
-    await CookieManager.instance().deleteAllCookies();
+    Future<void> startStep(InAppWebViewController c, int i) async {
+      stepIndex = i;
+      loggedInAt ??= DateTime.now();
+      const labels = {
+        'attendance': 'Reading your attendance...',
+        'timetable': 'Reading your timetable...',
+        'results': 'Reading your results...',
+      };
+      status(labels[steps[i].name] ?? 'Reading...');
+      final ok = await _ok(
+        c.loadUrl(
+          urlRequest: URLRequest(url: WebUri('$cmsBaseUrl${steps[i].path}')),
+        ),
+        const Duration(seconds: 10),
+      );
+      if (!ok) notes.add('${steps[i].name}: could not start loading');
+    }
 
-    final headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('$cmsBaseUrl$entryPath')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
-      onLoadStop: (c, url) async {
-        if (done.isCompleted || url == null) return;
-        trace.add(url.path);
-        try {
-          final path = url.path.toLowerCase();
+    Future<void> advance(InAppWebViewController c) async {
+      if (stepIndex + 1 < steps.length) {
+        await startStep(c, stepIndex + 1);
+        return;
+      }
+      finish(successResult());
+    }
 
-          // 1) The page of the step we are waiting for.
-          if (stepIndex >= 0 && path.contains(steps[stepIndex].pathLc)) {
-            if (stepBusy) {
-              trace.add('(duplicate load, ignored)');
-              return;
-            }
-            stepBusy = true;
-            try {
-              final step = steps[stepIndex];
-              if (step.name == 'attendance') {
-                final r = await _extract(c);
-                if (!r.ok) {
-                  finish(r);
-                  return;
-                }
-                attendanceRows = r.rows;
-              } else if (step.name == 'timetable') {
-                final x = await _extractText(
-                  c,
-                  _extractTimetableJs,
-                  key: 'json',
-                );
-                if (x.text != null) {
-                  timetableJson = x.text;
-                } else {
-                  notes.add('timetable: ${x.error}');
-                }
-              } else {
-                final x = await _extractText(c, _extractResultsJs);
-                if (x.text != null) {
-                  resultsJson = x.text;
-                } else {
-                  notes.add('results: ${x.error}');
-                }
-              }
-              await advance(c);
-            } finally {
-              stepBusy = false;
-            }
+    Future<void> handlePage(InAppWebViewController c, WebUri url) async {
+      if (done.isCompleted) return;
+      trace.add(url.path);
+      try {
+        final path = url.path.toLowerCase();
+
+        // 1) The page of the step we are waiting for.
+        if (stepIndex >= 0 && path.contains(steps[stepIndex].pathLc)) {
+          if (stepBusy) {
+            trace.add('(duplicate load, ignored)');
             return;
           }
-
-          // 2) Login page.
-          if (path.contains('login.aspx')) {
-            if (stepIndex >= 0) {
-              // We were logged in and got sent back to the login page.
-              if (attendanceRows != null) {
-                notes.add('session ended before ${steps[stepIndex].name}');
-                finish(successResult()); // keep what we already have
-              } else {
-                finish(
-                  CmsFetchResult(
-                    CmsFetchStatus.extractFailed,
-                    message:
-                        'The CMS session ended unexpectedly. Please try again.',
-                    debugInfo: await describe(c, url),
-                  ),
-                );
-              }
-              return;
-            }
-            if (fillInFlight) {
-              trace.add('(load during fill, ignored)');
-              return;
-            }
-            if (clicked) {
-              // A login page loaded after we clicked. Only count it as a
-              // failed login if it is a NEW document (marker gone).
-              final st = await _pageState(c);
-              if (st != null && st['marker'] == true) {
-                trace.add('(same document, ignored)');
+          stepBusy = true;
+          try {
+            final step = steps[stepIndex];
+            if (step.name == 'attendance') {
+              final r = await _extract(c);
+              if (!r.ok) {
+                finish(r);
                 return;
               }
-              await Future.delayed(
-                const Duration(milliseconds: 800),
-              ); // let alerts render
+              attendanceRows = r.rows;
+            } else if (step.name == 'timetable') {
+              final x = await _extractText(c, _extractTimetableJs, key: 'json');
+              if (x.text != null) {
+                timetableJson = x.text;
+              } else {
+                notes.add('timetable: ${x.error}');
+              }
+            } else {
+              final x = await _extractText(c, _extractResultsJs);
+              if (x.text != null) {
+                resultsJson = x.text;
+              } else {
+                notes.add('results: ${x.error}');
+              }
+            }
+            await advance(c);
+          } finally {
+            stepBusy = false;
+          }
+          return;
+        }
+
+        // 2) Login page.
+        if (path.contains('login.aspx')) {
+          if (stepIndex >= 0) {
+            // We were logged in and got sent back to the login page.
+            if (attendanceRows != null) {
+              notes.add('session ended before ${steps[stepIndex].name}');
+              finish(successResult()); // keep what we already have
+            } else {
               finish(
                 CmsFetchResult(
-                  CmsFetchStatus.badCredentials,
-                  message: isExecutive
-                      ? 'Sign in was not successful. Check your email and password.'
-                      : 'Sign in was not successful. Check your enrollment, password and campus.',
+                  CmsFetchStatus.extractFailed,
+                  retryable: true,
+                  message:
+                      'The CMS session ended unexpectedly. Please try again.',
                   debugInfo: await describe(c, url),
                 ),
               );
-              return;
             }
-            await fillAndSubmit(c, url);
             return;
           }
-
-          // 3) Any other page.
-          if (stepIndex < 0) {
-            if (steps.isEmpty) {
-              // Executive sign-in: nothing to read yet, report where we landed.
-              landingPath = url.path;
-              landingTitle = await c.getTitle();
-              finish(successResult());
-              return;
-            }
-            // Logged in (dashboard etc.): start reading the pages.
-            await startStep(c, 0);
+          if (fillInFlight) {
+            trace.add('(load during fill, ignored)');
             return;
           }
-
-          // A load event for a page we have already finished: ignore it.
-          final alreadyDone = steps
-              .take(stepIndex)
-              .any((s) => path.contains(s.pathLc));
-          if (alreadyDone) {
-            trace.add('(stale load, ignored)');
+          if (clicked) {
+            await judgeLoginPageAfterClick(c, url);
             return;
           }
+          await fillAndSubmit(c, url);
+          return;
+        }
 
-          if (stepIndex == 0) {
-            finish(
-              CmsFetchResult(
-                CmsFetchStatus.extractFailed,
-                message: 'Could not open the attendance page.',
-                debugInfo: await describe(c, url),
-              ),
-            );
+        // 3) Any other page.
+        if (stepIndex < 0) {
+          if (steps.isEmpty) {
+            // Executive sign-in: nothing to read yet, report where we landed.
+            landingPath = url.path;
+            try {
+              landingTitle = await c.getTitle().timeout(
+                const Duration(seconds: 5),
+              );
+            } catch (_) {}
+            finish(successResult());
             return;
           }
+          // Logged in (dashboard etc.): start reading the pages.
+          await startStep(c, 0);
+          return;
+        }
 
-          // An optional page redirected somewhere unexpected: skip it.
-          notes.add('${steps[stepIndex].name}: unexpected page ${url.path}');
-          await advance(c);
-        } catch (e) {
+        // A load event for a page we have already finished: ignore it.
+        final alreadyDone = steps
+            .take(stepIndex)
+            .any((s) => path.contains(s.pathLc));
+        if (alreadyDone) {
+          trace.add('(stale load, ignored)');
+          return;
+        }
+
+        if (stepIndex == 0) {
           finish(
             CmsFetchResult(
               CmsFetchStatus.extractFailed,
-              message: 'Unexpected error while talking to the CMS.',
-              debugInfo: 'trace=${trace.join(" > ")} | $e',
+              message: 'Could not open the attendance page.',
+              debugInfo: await describe(c, url),
             ),
           );
+          return;
         }
+
+        // An optional page redirected somewhere unexpected: skip it.
+        notes.add('${steps[stepIndex].name}: unexpected page ${url.path}');
+        await advance(c);
+      } catch (e) {
+        finish(
+          CmsFetchResult(
+            CmsFetchStatus.extractFailed,
+            message: 'Unexpected error while talking to the CMS.',
+            debugInfo: 'attempt=$attempt trace=${trace.join(" > ")} | $e',
+          ),
+        );
+      }
+    }
+
+    final headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('$cmsBaseUrl$entryPath')),
+      // A real viewport: a zero-size WebView can pause scripts and timers.
+      initialSize: const Size(412, 915),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
+      onWebViewCreated: (c) => controller = c,
+      onLoadStart: (c, url) {
+        // Clicking the Sign In link first "loads" a javascript: URL; only a
+        // real navigation proves the form was posted.
+        if (url != null &&
+            url.toString().toLowerCase().startsWith('javascript:')) {
+          return;
+        }
+        lastLoadStartAt = DateTime.now();
+      },
+      onLoadStop: (c, url) async {
+        if (url != null) await handlePage(c, url);
       },
     );
 
-    await headless.run();
-    try {
-      return await done.future.timeout(
-        const Duration(seconds: 90),
-        onTimeout: () => attendanceRows != null
-            ? successResult() // got the important part, so keep it
-            : CmsFetchResult(
+    // Nothing may wait forever: this checks the clock every second, outside
+    // the page's own events.
+    Timer? watchdog;
+    watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (done.isCompleted) {
+        watchdog?.cancel();
+        return;
+      }
+      final now = DateTime.now();
+      final c = controller;
+
+      if (stepIndex < 0) {
+        // Still signing in.
+        if (now.difference(startedAt) > loginBudget) {
+          finish(
+            CmsFetchResult(
+              CmsFetchStatus.timeout,
+              retryable: true,
+              message: 'The CMS is slow or not responding. Please try again.',
+              debugInfo:
+                  'attempt=$attempt phase=login trace=${trace.join(" > ")}',
+            ),
+          );
+          return;
+        }
+        // The page never reported that it finished loading: look at it anyway.
+        if (c != null &&
+            !forced &&
+            trace.isEmpty &&
+            fillAttempts == 0 &&
+            now.difference(startedAt) > const Duration(seconds: 12)) {
+          forced = true;
+          unawaited(() async {
+            try {
+              final u = await c.getUrl().timeout(const Duration(seconds: 5));
+              if (u != null && !done.isCompleted) {
+                trace.add('(forced check)');
+                await handlePage(c, u);
+              }
+            } catch (e) {
+              debugPrint('forced check failed: $e');
+            }
+          }());
+        }
+        // We clicked Sign In but no navigation started: run the link's own code.
+        final ca = clickAt;
+        final ls = lastLoadStartAt;
+        if (c != null &&
+            clicked &&
+            !nudged &&
+            ca != null &&
+            now.difference(ca) > const Duration(seconds: 10) &&
+            (ls == null || ls.isBefore(ca))) {
+          nudged = true;
+          trace.add('(nudge)');
+          unawaited(
+            _ok(
+              c.evaluateJavascript(source: _nudgeJs),
+              const Duration(seconds: 8),
+            ),
+          );
+        }
+      } else {
+        // Signed in, reading pages.
+        final la = loggedInAt;
+        if (la != null && now.difference(la) > pagesBudget) {
+          if (attendanceRows != null) {
+            notes.add('timed out waiting for the remaining pages');
+            finish(successResult()); // keep the attendance we already have
+          } else {
+            finish(
+              CmsFetchResult(
                 CmsFetchStatus.timeout,
-                message: 'The CMS took too long to respond. Try again.',
-                debugInfo: 'trace=${trace.join(" > ")}',
+                retryable: true,
+                message: 'The CMS is slow or not responding. Please try again.',
+                debugInfo:
+                    'attempt=$attempt phase=pages trace=${trace.join(" > ")}',
               ),
+            );
+          }
+        }
+      }
+    });
+
+    status(attempt == 1 ? 'Opening the CMS...' : 'Opening the CMS again...');
+    try {
+      // Start clean so the server always shows the login page.
+      await _ok(
+        CookieManager.instance().deleteAllCookies(),
+        const Duration(seconds: 5),
       );
+      final started = await _ok(headless.run(), const Duration(seconds: 20));
+      if (!started) {
+        finish(
+          CmsFetchResult(
+            CmsFetchStatus.timeout,
+            retryable: true,
+            message: 'The browser engine did not start. Please try again.',
+            debugInfo: 'attempt=$attempt headless.run failed',
+          ),
+        );
+      }
+      return await done.future;
     } finally {
-      await headless.dispose();
+      watchdog.cancel();
+      // Never let cleanup hold up the result.
+      unawaited(_ok(headless.dispose(), const Duration(seconds: 5)));
     }
   }
 
@@ -584,7 +836,9 @@ class CmsHeadlessClient {
     // The table is server-rendered, but retry briefly in case of late scripts.
     for (var i = 0; i < 4; i++) {
       try {
-        final raw = await c.evaluateJavascript(source: _extractJs);
+        final raw = await c
+            .evaluateJavascript(source: _extractJs)
+            .timeout(const Duration(seconds: 10));
         var text = raw?.toString() ?? '';
         if (text.startsWith('"') && text.endsWith('"')) {
           text = jsonDecode(text) as String;
@@ -626,7 +880,9 @@ class CmsHeadlessClient {
     var last = '';
     for (var i = 0; i < 3; i++) {
       try {
-        final raw = await c.evaluateJavascript(source: js);
+        final raw = await c
+            .evaluateJavascript(source: js)
+            .timeout(const Duration(seconds: 10));
         var text = raw?.toString() ?? '';
         if (text.startsWith('"') && text.endsWith('"')) {
           text = jsonDecode(text) as String;
@@ -651,7 +907,11 @@ class CmsHeadlessClient {
 
   Future<Map<String, dynamic>?> _pageState(InAppWebViewController c) async {
     try {
-      var raw = (await c.evaluateJavascript(source: _stateJs))?.toString();
+      var raw =
+          (await c
+                  .evaluateJavascript(source: _stateJs)
+                  .timeout(const Duration(seconds: 8)))
+              ?.toString();
       if (raw == null || raw.isEmpty) return null;
       if (raw.startsWith('"') && raw.endsWith('"')) {
         raw = jsonDecode(raw) as String;
@@ -663,10 +923,18 @@ class CmsHeadlessClient {
   }
 
   Future<String> _describe(InAppWebViewController c, WebUri url) async {
-    final title = await c.getTitle();
+    var title = '';
+    try {
+      title = (await c.getTitle().timeout(const Duration(seconds: 5))) ?? '';
+    } catch (_) {}
     String extra;
     try {
-      extra = (await c.evaluateJavascript(source: _diagJs))?.toString() ?? '';
+      extra =
+          (await c
+                  .evaluateJavascript(source: _diagJs)
+                  .timeout(const Duration(seconds: 8)))
+              ?.toString() ??
+          '';
     } catch (e) {
       extra = 'diag error: $e';
     }

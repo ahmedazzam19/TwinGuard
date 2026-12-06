@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
-import 'cms_headless_client.dart';
 import 'cms_webview_screen.dart';
 import 'device_session.dart';
 import 'app_shell.dart';
-import 'executive_home_screen.dart';
 import 'native_cms_login_screen.dart';
 import 'snapshot_store.dart';
 
@@ -21,8 +19,6 @@ class CmsLoginScreen extends StatelessWidget {
     required this.backendBaseUrl,
     required this.cmsBaseUrl,
   });
-
-  // ---- student ---------------------------------------------------------
 
   Future<void> _sendToBackend(
     BuildContext context,
@@ -71,45 +67,64 @@ class CmsLoginScreen extends StatelessWidget {
     }
   }
 
-  // ---- executive -------------------------------------------------------
-
-  /// Executives have no attendance rows to upload, so nothing is sent to the
-  /// backend. Go straight to the executive home screen.
-  void _openExecutive(BuildContext context, CmsFetchResult result) {
-    if (!context.mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => ExecutiveHomeScreen(
-          landingTitle: result.landingTitle,
-          landingPath: result.landingPath,
-          // `ctx` is the executive screen's own context: this login screen is
-          // gone by the time the user signs out.
-          onSignOut: (ctx) => Navigator.of(ctx).pushAndRemoveUntil(
-            MaterialPageRoute(
-              builder: (_) => CmsLoginScreen(
-                backendBaseUrl: backendBaseUrl,
-                cmsBaseUrl: cmsBaseUrl,
-              ),
-            ),
-            (route) => false,
-          ),
-        ),
-      ),
-      (route) => false,
-    );
-  }
-
   void _showError(BuildContext context, String message) {
     if (!context.mounted) return;
+    const ink = Color(0xFF14112B);
+    const lime = Color(0xFFC6F432);
+    const sub = Color(0xFF6B6A85);
+    const red = Color(0xFFE5484D);
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Something went wrong'),
-        content: Text(message),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: red.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(Icons.error_outline_rounded, color: red),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Something went wrong',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 19,
+                  letterSpacing: -0.4,
+                  color: ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(color: sub, height: 1.45, fontSize: 14),
+        ),
         actions: [
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('OK'),
+            style: FilledButton.styleFrom(
+              backgroundColor: ink,
+              foregroundColor: lime,
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            child: const Text(
+              'OK',
+              style: TextStyle(fontWeight: FontWeight.w900),
+            ),
           ),
         ],
       ),
@@ -124,7 +139,6 @@ class CmsLoginScreen extends StatelessWidget {
       attendancePath: kBahriaAttendancePath,
       onFetched: (rows) => _sendToBackend(context, rows),
       onFailed: (reason) => _showError(context, reason),
-      onExecutiveSignedIn: (result) => _openExecutive(context, result),
     );
   }
 }

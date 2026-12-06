@@ -5,6 +5,22 @@ import 'attendance_settings.dart';
 import 'cms_data_store.dart';
 import 'snapshot_store.dart';
 
+// ---- design tokens (UI only) -------------------------------------------------
+class _C {
+  static const bg = Color(0xFFF5F4FB);
+  static const ink = Color(0xFF14112B);
+  static const inkSoft = Color(0xFF2E2470);
+  static const sub = Color(0xFF6B6A85);
+  static const line = Color(0xFFE8E6F4);
+  static const chip = Color(0xFFEFEDFB);
+  static const primary = Color(0xFF6D5EF5);
+  static const lime = Color(0xFFC6F432);
+  static const green = Color(0xFF0E9F6E);
+  static const amber = Color(0xFFD97706);
+  static const red = Color(0xFFE5484D);
+  static const blue = Color(0xFF3B82F6);
+}
+
 // ---------------------------------------------------------------------------
 // Small formatting helpers (no intl package needed)
 // ---------------------------------------------------------------------------
@@ -54,13 +70,13 @@ String _when(DateTime d, DateTime now) {
 Color _severityColor(ChangeSeverity s) {
   switch (s) {
     case ChangeSeverity.info:
-      return Colors.blueGrey.shade600;
+      return _C.blue;
     case ChangeSeverity.good:
-      return Colors.green.shade700;
+      return _C.green;
     case ChangeSeverity.warning:
-      return Colors.orange.shade800;
+      return _C.amber;
     case ChangeSeverity.critical:
-      return Colors.red.shade700;
+      return _C.red;
   }
 }
 
@@ -138,44 +154,117 @@ class _AttendanceInsightsScreenState extends State<AttendanceInsightsScreen> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Insights'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(text: 'Changes'),
-              Tab(text: 'Patterns'),
-            ],
-          ),
-        ),
-        body: FutureBuilder<_InsightsData>(
-          future: _future,
-          builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final loaded = snap.data;
-            final data = loaded?.snapshots ?? const <AttendanceSnapshot>[];
-            return ValueListenableBuilder<int>(
-              valueListenable: AttendanceSettings.threshold,
-              builder: (context, threshold, _) => TabBarView(
-                children: [
-                  _ChangesTab(
-                    snapshots: data,
-                    threshold: threshold,
-                    showRoutine: _showRoutine,
-                    onToggleRoutine: () =>
-                        setState(() => _showRoutine = !_showRoutine),
-                    onRefresh: _reload,
+        backgroundColor: _C.bg,
+        body: Stack(
+          children: [
+            Positioned(
+              top: -90,
+              right: -70,
+              child: Container(
+                width: 260,
+                height: 260,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      _C.primary.withValues(alpha: 0.22),
+                      _C.primary.withValues(alpha: 0.0),
+                    ],
                   ),
-                  _PatternsTab(
-                    snapshots: data,
-                    courseDays: loaded?.courseDays,
-                    onRefresh: _reload,
+                ),
+              ),
+            ),
+            SafeArea(
+              bottom: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(22, 22, 22, 16),
+                    child: Text(
+                      'Insights',
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -1,
+                        color: _C.ink,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: _C.chip,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: TabBar(
+                        dividerColor: Colors.transparent,
+                        indicatorSize: TabBarIndicatorSize.tab,
+                        indicator: BoxDecoration(
+                          color: _C.ink,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        labelColor: _C.lime,
+                        unselectedLabelColor: _C.sub,
+                        labelStyle: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14,
+                        ),
+                        unselectedLabelStyle: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                        splashBorderRadius: BorderRadius.circular(14),
+                        tabs: const [
+                          Tab(height: 42, text: 'Changes'),
+                          Tab(height: 42, text: 'Patterns'),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: FutureBuilder<_InsightsData>(
+                      future: _future,
+                      builder: (context, snap) {
+                        if (snap.connectionState != ConnectionState.done) {
+                          return const Center(
+                            child: CircularProgressIndicator(color: _C.primary),
+                          );
+                        }
+                        final loaded = snap.data;
+                        final data =
+                            loaded?.snapshots ?? const <AttendanceSnapshot>[];
+                        return ValueListenableBuilder<int>(
+                          valueListenable: AttendanceSettings.threshold,
+                          builder: (context, threshold, _) => TabBarView(
+                            children: [
+                              _ChangesTab(
+                                snapshots: data,
+                                threshold: threshold,
+                                showRoutine: _showRoutine,
+                                onToggleRoutine: () => setState(
+                                  () => _showRoutine = !_showRoutine,
+                                ),
+                                onRefresh: _reload,
+                              ),
+                              _PatternsTab(
+                                snapshots: data,
+                                courseDays: loaded?.courseDays,
+                                onRefresh: _reload,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
@@ -217,15 +306,37 @@ class _ChangesTab extends StatelessWidget {
       );
     } else {
       children.add(
-        Text(
-          'Last checked ${_when(snapshots.last.takenAt, now)} · '
-          '${snapshots.length} snapshot${snapshots.length == 1 ? '' : 's'} saved',
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: Colors.grey.shade600),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [_C.ink, _C.inkSoft],
+            ),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.update_rounded, size: 18, color: _C.lime),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Last checked ${_when(snapshots.last.takenAt, now)} · '
+                  '${snapshots.length} snapshot${snapshots.length == 1 ? '' : 's'} saved',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.88),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
-      children.add(const SizedBox(height: 12));
+      children.add(const SizedBox(height: 14));
 
       if (snapshots.length < 2) {
         children.add(
@@ -249,10 +360,30 @@ class _ChangesTab extends StatelessWidget {
               label: const Text('Show routine updates'),
               selected: showRoutine,
               onSelected: (_) => onToggleRoutine(),
+              showCheckmark: false,
+              avatar: Icon(
+                showRoutine
+                    ? Icons.visibility_rounded
+                    : Icons.visibility_off_outlined,
+                size: 16,
+                color: showRoutine ? _C.lime : _C.sub,
+              ),
+              backgroundColor: Colors.white,
+              selectedColor: _C.ink,
+              labelStyle: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 12.5,
+                color: showRoutine ? Colors.white : _C.sub,
+              ),
+              side: BorderSide(color: showRoutine ? _C.ink : _C.line),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             ),
           ),
         );
-        children.add(const SizedBox(height: 8));
+        children.add(const SizedBox(height: 12));
 
         if (visible.isEmpty) {
           children.add(
@@ -272,10 +403,11 @@ class _ChangesTab extends StatelessWidget {
     }
 
     return RefreshIndicator(
+      color: _C.primary,
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: children,
       ),
     );
@@ -290,35 +422,57 @@ class _ChangeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = _severityColor(change.severity);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: color.withValues(alpha: 0.12),
-              child: Icon(_kindIcon(change.kind), color: color, size: 20),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: _C.line),
+        boxShadow: [
+          BoxShadow(
+            color: _C.ink.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(change.message),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${_when(change.detectedAt, now)} · changed since '
-                    '${_when(change.since, now)}',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            child: Icon(_kindIcon(change.kind), color: color, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  change.message,
+                  style: const TextStyle(
+                    color: _C.ink,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    height: 1.35,
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_when(change.detectedAt, now)} · changed since '
+                  '${_when(change.since, now)}',
+                  style: const TextStyle(color: _C.sub, fontSize: 11.5),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -343,10 +497,11 @@ class _PatternsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     if (snapshots.isEmpty) {
       return RefreshIndicator(
+        color: _C.primary,
         onRefresh: onRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
           children: const [
             _InfoCard(
               icon: Icons.insights_outlined,
@@ -367,69 +522,81 @@ class _PatternsTab extends StatelessWidget {
       0,
       (m, c) => c.absent > m ? c.absent : m,
     );
-    final titleStyle = Theme.of(context).textTheme.titleSmall;
 
     return RefreshIndicator(
+      color: _C.primary,
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
           for (final text in insights)
             _InfoCard(icon: Icons.lightbulb_outline, text: text),
-          const SizedBox(height: 8),
-          Text('Absent hours by course', style: titleStyle),
-          const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                children: [
-                  for (final c in byCourse)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  c.course,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+          const SizedBox(height: 14),
+          const _SectionTitle('Absent hours by course'),
+          const SizedBox(height: 12),
+          _Panel(
+            child: Column(
+              children: [
+                for (final c in byCourse)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                c.course,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: _C.ink,
+                                  fontSize: 13.5,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _C.chip,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
                                 '${c.absent} of ${c.held} hrs · '
                                 '${c.ratePercent.toStringAsFixed(0)}%',
-                                style: TextStyle(
-                                  color: Colors.grey.shade700,
-                                  fontSize: 12,
+                                style: const TextStyle(
+                                  color: _C.primary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: LinearProgressIndicator(
-                              value: maxAbsent == 0 ? 0 : c.absent / maxAbsent,
-                              minHeight: 8,
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: LinearProgressIndicator(
+                            value: maxAbsent == 0 ? 0 : c.absent / maxAbsent,
+                            minHeight: 9,
+                            color: _C.primary,
+                            backgroundColor: _C.chip,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
-          Text('Absences by weekday', style: titleStyle),
-          const SizedBox(height: 8),
+          const SizedBox(height: 26),
+          const _SectionTitle('Absences by weekday'),
+          const SizedBox(height: 12),
           if (pattern.hasEnoughData)
             _WeekdayChart(pattern: pattern)
           else
@@ -441,14 +608,28 @@ class _PatternsTab extends StatelessWidget {
                   'Open the app on most class days and this chart fills in '
                   'after a few absences.',
             ),
-          const SizedBox(height: 12),
-          Text(
-            'The CMS only reports totals, not dates. Weekdays are estimated '
-            'from when you checked in, assuming classes run roughly '
-            '8:30 to 17:00, so treat them as a guide rather than a record.',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: Colors.grey.shade600),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _C.chip,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 16, color: _C.primary),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'The CMS only reports totals, not dates. Weekdays are estimated '
+                    'from when you checked in, assuming classes run roughly '
+                    '8:30 to 17:00, so treat them as a guide rather than a record.',
+                    style: TextStyle(color: _C.sub, fontSize: 12, height: 1.45),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -488,74 +669,173 @@ class _WeekdayChart extends StatelessWidget {
       (m, d) =>
           (pattern.hoursByWeekday[d] ?? 0) > m ? pattern.hoursByWeekday[d]! : m,
     );
-    final barColor = Theme.of(context).colorScheme.primary;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: 150,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final d in days)
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Text(
-                            (pattern.hoursByWeekday[d] ?? 0).toStringAsFixed(1),
-                            style: const TextStyle(fontSize: 11),
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 160,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final d in days)
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Text(
+                          (pattern.hoursByWeekday[d] ?? 0).toStringAsFixed(1),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            color: _C.ink,
                           ),
-                          const SizedBox(height: 4),
-                          Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 8),
-                            height: maxVal == 0
-                                ? 4
-                                : 4 +
-                                      96 *
-                                          ((pattern.hoursByWeekday[d] ?? 0) /
-                                              maxVal),
-                            decoration: BoxDecoration(
-                              color: barColor,
-                              borderRadius: BorderRadius.circular(6),
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 6),
+                          height: maxVal == 0
+                              ? 4
+                              : 4 +
+                                    96 *
+                                        ((pattern.hoursByWeekday[d] ?? 0) /
+                                            maxVal),
+                          decoration: BoxDecoration(
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(12),
+                              bottom: Radius.circular(5),
+                            ),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors:
+                                  maxVal > 0 &&
+                                      (pattern.hoursByWeekday[d] ?? 0) == maxVal
+                                  ? [_C.ink, _C.inkSoft]
+                                  : [
+                                      _C.primary,
+                                      _C.primary.withValues(alpha: 0.45),
+                                    ],
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            _weekdayShort[d - 1],
-                            style: const TextStyle(fontSize: 12),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _weekdayShort[d - 1],
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _C.sub,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Confidence: $_confidenceText',
-              style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _C.chip,
+              borderRadius: BorderRadius.circular(16),
             ),
-            Text(
-              '${pattern.pinpointedHours.toStringAsFixed(0)} of '
-              '${pattern.attributedHours.toStringAsFixed(0)} absent hours '
-              'matched exactly one class day.',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Confidence: $_confidenceText',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: _C.ink,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${pattern.pinpointedHours.toStringAsFixed(0)} of '
+                  '${pattern.attributedHours.toStringAsFixed(0)} absent hours '
+                  'matched exactly one class day.',
+                  style: const TextStyle(color: _C.sub, fontSize: 12),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// Shared widget
+// Shared widgets
 // ---------------------------------------------------------------------------
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: const BoxDecoration(
+              color: _C.lime,
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: _C.ink, spreadRadius: 2)],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: _C.ink,
+                letterSpacing: -0.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Panel extends StatelessWidget {
+  const _Panel({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: _C.line),
+        boxShadow: [
+          BoxShadow(
+            color: _C.ink.withValues(alpha: 0.06),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
 
 class _InfoCard extends StatelessWidget {
   const _InfoCard({required this.icon, required this.text});
@@ -564,18 +844,48 @@ class _InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 12),
-            Expanded(child: Text(text)),
-          ],
-        ),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: _C.line),
+        boxShadow: [
+          BoxShadow(
+            color: _C.ink.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: _C.ink,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: _C.lime, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                text,
+                style: const TextStyle(
+                  color: _C.ink,
+                  height: 1.45,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

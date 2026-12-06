@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-
+import 'app_chrome.dart';
 import 'attendance_insights_screen.dart';
 import 'attendance_planner_screen.dart';
 import 'attendance_settings.dart';
@@ -7,13 +7,14 @@ import 'cgpa_planner_screen.dart';
 import 'cms_webview_screen.dart' show ParsedCourseRow;
 import 'home_screen.dart';
 import 'timetable_screen.dart';
+import 'ai_insights_screen.dart';
 
-/// The main screen after sign-in: a bottom navigation bar that switches
-/// between Attendance, Planner, Insights, Schedule and CGPA.
+/// The main screen after sign-in: a floating bottom navigation bar that
+/// switches between Attendance, Planner, Insights, Schedule and CGPA.
 ///
-/// To add more screens later, add one page to [_pages] and one
-/// NavigationDestination below, in the same order. (A bottom bar works best
-/// with up to five tabs.)
+/// To add more screens later, add one page to [_pages] and one item to the
+/// list inside AppNavBar (app_chrome.dart), in the same order. (A bottom bar
+/// works best with up to five tabs.)
 class AppShell extends StatefulWidget {
   const AppShell({
     super.key,
@@ -43,6 +44,7 @@ class _AppShellState extends State<AppShell> {
     const AttendanceInsightsScreen(),
     TimetableScreen(rows: widget.rows),
     const CgpaPlannerScreen(),
+    const AiInsightsScreen(),
   ];
 
   @override
@@ -56,39 +58,13 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFF5F4FB),
       // IndexedStack keeps each page alive, so slider positions and tab
       // choices are not lost when you switch between tabs.
       body: IndexedStack(index: _index, children: _pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.fact_check_outlined),
-            selectedIcon: Icon(Icons.fact_check),
-            label: 'Attendance',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.event_available_outlined),
-            selectedIcon: Icon(Icons.event_available),
-            label: 'Planner',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights),
-            label: 'Insights',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            selectedIcon: Icon(Icons.calendar_month),
-            label: 'Schedule',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.school_outlined),
-            selectedIcon: Icon(Icons.school),
-            label: 'CGPA',
-          ),
-        ],
+      bottomNavigationBar: AppNavBar(
+        currentIndex: _index,
+        onTap: (i) => setState(() => _index = i),
       ),
     );
   }
