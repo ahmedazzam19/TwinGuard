@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'app_chrome.dart';
 import 'attendance_insights_screen.dart';
 import 'attendance_planner_screen.dart';
@@ -6,11 +7,12 @@ import 'attendance_settings.dart';
 import 'cgpa_planner_screen.dart';
 import 'cms_webview_screen.dart' show ParsedCourseRow;
 import 'home_screen.dart';
+import 'lms_auto_submit_screen.dart';
+import 'lms_auto_submit_service.dart';
 import 'timetable_screen.dart';
-import 'ai_insights_screen.dart';
 
 /// The main screen after sign-in: a floating bottom navigation bar that
-/// switches between Attendance, Planner, Insights, Schedule and CGPA.
+/// switches between Attendance, Planner, Insights, Schedule, CGPA and Submit.
 ///
 /// To add more screens later, add one page to [_pages] and one item to the
 /// list inside AppNavBar (app_chrome.dart), in the same order. (A bottom bar
@@ -44,7 +46,7 @@ class _AppShellState extends State<AppShell> {
     const AttendanceInsightsScreen(),
     TimetableScreen(rows: widget.rows),
     const CgpaPlannerScreen(),
-    const AiInsightsScreen(),
+    const LmsAutoSubmitScreen(),
   ];
 
   @override
@@ -53,6 +55,8 @@ class _AppShellState extends State<AppShell> {
     // Loads the saved "required attendance %" shared by the Planner,
     // Insights and Schedule screens.
     AttendanceSettings.load();
+    // Starts the scheduler for auto-submit uploads.
+    LmsAutoSubmitService.instance.start();
   }
 
   @override

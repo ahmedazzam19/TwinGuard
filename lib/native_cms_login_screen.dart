@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'cms_headless_client.dart';
 import 'cms_data_store.dart';
+import 'lms_credentials.dart';
 import 'cms_webview_screen.dart'
     show ParsedCourseRow; // reuse the existing data model
 
@@ -158,6 +159,13 @@ class _NativeCmsLoginScreenState extends State<NativeCmsLoginScreen> {
         if (role == CmsRole.executive) {
           widget.onExecutiveSignedIn?.call(result);
         } else {
+          // Kept in memory only (never on disk) so the auto-submit feature
+          // can sign in again at the scheduled time.
+          LmsCredentialVault.instance.remember(
+            enrollment: id,
+            password: password,
+            campus: _selectedCampus.value,
+          );
           await CmsDataStore().saveExtras(
             timetableJson: result.timetableJson,
             resultsJson: result.resultsJson,

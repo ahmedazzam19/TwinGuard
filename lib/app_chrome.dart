@@ -80,7 +80,7 @@ class _NavItem {
   final IconData activeIcon;
 }
 
-/// Floating bottom navigation bar for the six main tabs.
+/// Floating bottom navigation bar for the five main tabs.
 ///
 /// Drop-in replacement for the default NavigationBar:
 /// ```dart
@@ -89,7 +89,7 @@ class _NavItem {
 ///   onTap: (i) => setState(() => _index = i),
 /// ),
 /// ```
-/// Tab order: Attendance, Planner, Insights, Schedule, CGPA, AI.
+/// Tab order: Attendance, Planner, Insights, Schedule, CGPA, Submit.
 class AppNavBar extends StatelessWidget {
   const AppNavBar({super.key, required this.currentIndex, required this.onTap});
 
@@ -102,7 +102,7 @@ class AppNavBar extends StatelessWidget {
     _NavItem('Insights', Icons.auto_graph, Icons.auto_graph),
     _NavItem('Schedule', Icons.calendar_month_outlined, Icons.calendar_month),
     _NavItem('CGPA', Icons.school_outlined, Icons.school),
-    _NavItem('AI', Icons.psychology_outlined, Icons.psychology),
+    _NavItem('Submit', Icons.cloud_upload_outlined, Icons.cloud_upload),
   ];
 
   @override
